@@ -170,6 +170,7 @@
 .max-w-2xl{max-width:42rem}
 .max-w-7xl{max-width:80rem}
 .max-w-\[78vw\]{max-width:78vw}
+.max-w-\[8\.5rem\]{max-width:8.5rem}
 .max-w-\[85vw\]{max-width:85vw}
 .max-w-md{max-width:28rem}
 .max-w-sm{max-width:24rem}
@@ -4104,6 +4105,7 @@ ${keys.map(schema).join(',\n')}
         function ttsLatestText() { const h = gameState && gameState.history[gameState.history.length - 1]; return h ? personalize(`${h.title}. ${h.text}`) : ''; }
         function ttsUi() {
             const b = document.getElementById('ttsBtn'); if (b) b.innerHTML = ttsOn ? '<i class="fa-solid fa-volume-xmark"></i> DURDUR' : '<i class="fa-solid fa-volume-high"></i> OKU';
+            const rt = document.getElementById('ttsRate'); if (rt) rt.textContent = 'HIZ ' + ttsRate.toFixed(1) + '×';
             const a = document.getElementById('ttsAuto'); if (a) { a.textContent = 'OTOMATİK: ' + (ttsAuto ? 'AÇIK' : 'KAPALI'); a.classList.toggle('text-emerald-400', ttsAuto); a.classList.toggle('text-gray-400', !ttsAuto); }
         }
         function ttsStop() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {} ttsOn = false; ttsUi(); }
@@ -4113,11 +4115,11 @@ ${keys.map(schema).join(',\n')}
             const parts = ttsClean(text).match(/[^.!?…]+[.!?…]*/g) || [], chunks = []; let cur = '';
             parts.forEach(p => { if ((cur + p).length > 170 && cur) { chunks.push(cur); cur = p; } else cur += p; });
             if (cur.trim()) chunks.push(cur);
-            const voice = (speechSynthesis.getVoices() || []).find(v => /^tr/i.test(v.lang)) || null;
+            const voice = ttsPickVoice();
             if (!voice && !ttsWarned) { ttsWarned = true; showToast('Türkçe ses bulunamadı; cihazın varsayılan sesi kullanılacak.', 'amber'); }
             ttsOn = true; ttsUi();
             chunks.forEach((c, i) => {
-                const u = new SpeechSynthesisUtterance(c.trim()); u.lang = 'tr-TR'; if (voice) u.voice = voice;
+                const u = new SpeechSynthesisUtterance(c.trim()); u.lang = 'tr-TR'; if (voice) u.voice = voice; u.rate = ttsRate; u.pitch = ttsPitch(voice);
                 if (i === chunks.length - 1) u.onend = u.onerror = () => { ttsOn = false; ttsUi(); };
                 speechSynthesis.speak(u);
             });
@@ -4130,13 +4132,32 @@ ${keys.map(schema).join(',\n')}
         function ttsEnsureUi() {
             if (document.getElementById('ttsBar')) return;
             const log = document.getElementById('storyLog'); if (!log) return;
-            log.insertAdjacentHTML('afterend', '<div id="ttsBar" class="flex items-center justify-end gap-2 px-3 py-2 border-t border-gray-800 bg-[#0b0f14]"><button id="ttsAuto" type="button" onclick="ttsAutoToggle()" class="px-2 py-1 rounded border border-gray-700 text-[10px] font-mono"></button><button id="ttsBtn" type="button" onclick="ttsToggle()" class="px-3 py-1 rounded border border-amber-500/50 bg-amber-500/10 text-[11px] font-mono font-bold text-amber-300"></button></div>');
-            ttsUi();
+            log.insertAdjacentHTML('afterend', '<div id="ttsBar" class="flex flex-wrap items-center justify-end gap-2 px-3 py-2 border-t border-gray-800 bg-[#0b0f14]"><select id="ttsVoice" onchange="ttsVoiceChange(this.value)" aria-label="Okuyucu ses" class="max-w-[8.5rem] bg-[#10151c] border border-gray-700 rounded text-[10px] font-mono text-gray-200 px-1 py-1"></select><button id="ttsRate" type="button" onclick="ttsRateCycle()" class="px-2 py-1 rounded border border-gray-700 text-[10px] font-mono text-gray-300"></button><button id="ttsAuto" type="button" onclick="ttsAutoToggle()" class="px-2 py-1 rounded border border-gray-700 text-[10px] font-mono"></button><button id="ttsBtn" type="button" onclick="ttsToggle()" class="px-3 py-1 rounded border border-amber-500/50 bg-amber-500/10 text-[11px] font-mono font-bold text-amber-300"></button></div>');
+            ttsUi(); ttsFillVoices();
         }
         const _lsgC = launchSavedGame;
         launchSavedGame = function (n) { ttsStop(); ttsSeen = -1; _lsgC(n); };
         const _rtmC = returnToMainMenu;
         returnToMainMenu = function () { ttsStop(); ttsSeen = -1; _rtmC(); };
+    
+        // sesli okuma: erkek ses tercihi, hız ve ses seçimi
+        let ttsRate = parseFloat(localStorage.getItem('senaryo_tts_rate') || '1.2'), ttsVoiceName = localStorage.getItem('senaryo_tts_voice') || '';
+        const TTS_MALE = /tolga|ahmet|cem\b|mehmet|kerem|murat|emre|bahad[ıi]r|erkek|male/i, TTS_FEMALE = /emel|yelda|filiz|seda|zeynep|aysel|kad[ıi]n|female/i;
+        const ttsVoices = () => { try { return (speechSynthesis.getVoices() || []).filter(v => /^tr/i.test(v.lang)); } catch (e) { return []; } };
+        function ttsPickVoice() {
+            const list = ttsVoices(); if (!list.length) return null;
+            return list.find(v => v.name === ttsVoiceName) || list.find(v => TTS_MALE.test(v.name) && !TTS_FEMALE.test(v.name)) || list.find(v => !TTS_FEMALE.test(v.name)) || list[0];
+        }
+        // cihaz ses cinsiyetini bildirmez: erkek olduğu bilinmiyorsa sesi biraz kalınlaştır
+        const ttsPitch = v => (v && (v.name === ttsVoiceName || (TTS_MALE.test(v.name) && !TTS_FEMALE.test(v.name)))) ? 1 : 0.78;
+        function ttsFillVoices() {
+            const sel = document.getElementById('ttsVoice'); if (!sel) return;
+            const list = ttsVoices();
+            sel.innerHTML = '<option value="">Otomatik (erkek ses)</option>' + list.map(v => `<option value="${esc(v.name)}" ${v.name === ttsVoiceName ? 'selected' : ''}>${esc(v.name.replace(/^Microsoft |^Google /, '').replace(/ - Turkish.*$| \(Turkish.*$/, ''))}</option>`).join('');
+        }
+        function ttsVoiceChange(name) { ttsVoiceName = name; localStorage.setItem('senaryo_tts_voice', name); ttsSpeak('Merhaba, ben bu hikâyenin anlatıcısıyım.'); }
+        function ttsRateCycle() { const r = [1, 1.2, 1.4, 1.6]; ttsRate = r[(r.findIndex(x => Math.abs(x - ttsRate) < .05) + 1) % r.length]; localStorage.setItem('senaryo_tts_rate', ttsRate); ttsUi(); ttsSpeak('Okuma hızı ayarlandı.'); }
+        if ('speechSynthesis' in window) { try { speechSynthesis.onvoiceschanged = ttsFillVoices; } catch (e) {} }
     </script>
 </body>
 </html>
